@@ -1,0 +1,11 @@
+# Vercel Ignore List
+.git
+.gitignore
+.env
+.env.local
+*.sql
+!database/supabase_schema.sql
+*.bak
+*.tmp
+*.log
+README_DEPLOYMENT.md
