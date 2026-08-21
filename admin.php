@@ -28,25 +28,48 @@ if ($activeTab === 'kelola_admin' && !$isKoordinator) {
     exit();
 }
 
-// Hitung Statistik Utama
-$stat_total_siswa = $conn->query("SELECT COUNT(*) as total FROM siswa")->fetch_assoc()['total'] ?? 0;
-$stat_sudah_isi   = $conn->query("SELECT COUNT(*) as total FROM siswa WHERE status_isi = 'Sudah'")->fetch_assoc()['total'] ?? 0;
-$stat_belum_isi   = $conn->query("SELECT COUNT(*) as total FROM siswa WHERE status_isi = 'Belum'")->fetch_assoc()['total'] ?? 0;
+// Hitung Statistik Utama (1 Query Batch Efisien)
+$stat_siswa_row = $conn->query("SELECT 
+    COUNT(*) as total, 
+    SUM(CASE WHEN status_isi = 'Sudah' THEN 1 ELSE 0 END) as sudah,
+    SUM(CASE WHEN status_isi = 'Belum' THEN 1 ELSE 0 END) as belum
+    FROM siswa")->fetch_assoc();
+$stat_total_siswa = intval($stat_siswa_row['total'] ?? 0);
+$stat_sudah_isi   = intval($stat_siswa_row['sudah'] ?? 0);
+$stat_belum_isi   = intval($stat_siswa_row['belum'] ?? 0);
 $stat_total_univ  = $conn->query("SELECT COUNT(*) as total FROM universitas")->fetch_assoc()['total'] ?? 0;
 $stat_total_jur   = $conn->query("SELECT COUNT(*) as total FROM jurusan")->fetch_assoc()['total'] ?? 0;
 
 $persen_sudah = $stat_total_siswa > 0 ? round(($stat_sudah_isi / $stat_total_siswa) * 100, 1) : 0;
 
-// Hitung Breakdown per Kategori
+// Hitung Breakdown per Kategori (1 Query GROUP BY Efisien)
 $kat_counts = [
-    'Kampus DN'  => $conn->query("SELECT COUNT(*) as total FROM alumni_tracker WHERE kategori = 'Sudah diterima kampus di dalam negeri'")->fetch_assoc()['total'] ?? 0,
-    'Kampus LN'  => $conn->query("SELECT COUNT(*) as total FROM alumni_tracker WHERE kategori = 'Sudah diterima kampus di luar negeri'")->fetch_assoc()['total'] ?? 0,
-    'Seleksi DN' => $conn->query("SELECT COUNT(*) as total FROM alumni_tracker WHERE kategori = 'Sedang proses seleksi di kampus dalam negeri'")->fetch_assoc()['total'] ?? 0,
-    'Seleksi LN' => $conn->query("SELECT COUNT(*) as total FROM alumni_tracker WHERE kategori = 'Sedang proses seleksi di kampus luar negeri'")->fetch_assoc()['total'] ?? 0,
-    'Bekerja'    => $conn->query("SELECT COUNT(*) as total FROM alumni_tracker WHERE kategori = 'Bekerja'")->fetch_assoc()['total'] ?? 0,
-    'Pondok'     => $conn->query("SELECT COUNT(*) as total FROM alumni_tracker WHERE kategori = 'Belajar di Pondok'")->fetch_assoc()['total'] ?? 0,
-    'Gapyear'    => $conn->query("SELECT COUNT(*) as total FROM alumni_tracker WHERE kategori = 'Gapyear'")->fetch_assoc()['total'] ?? 0,
+    'Kampus DN'  => 0,
+    'Kampus LN'  => 0,
+    'Seleksi DN' => 0,
+    'Seleksi LN' => 0,
+    'Bekerja'    => 0,
+    'Pondok'     => 0,
+    'Gapyear'    => 0,
 ];
+$kat_map = [
+    'Sudah diterima kampus di dalam negeri'        => 'Kampus DN',
+    'Sudah diterima kampus di luar negeri'         => 'Kampus LN',
+    'Sedang proses seleksi di kampus dalam negeri' => 'Seleksi DN',
+    'Sedang proses seleksi di kampus luar negeri'  => 'Seleksi LN',
+    'Bekerja'                                      => 'Bekerja',
+    'Belajar di Pondok'                            => 'Pondok',
+    'Gapyear'                                      => 'Gapyear',
+];
+$q_kat = $conn->query("SELECT kategori, COUNT(*) as total FROM alumni_tracker GROUP BY kategori");
+if ($q_kat) {
+    while ($kr = $q_kat->fetch_assoc()) {
+        $kName = $kr['kategori'] ?? '';
+        if (isset($kat_map[$kName])) {
+            $kat_counts[$kat_map[$kName]] = intval($kr['total']);
+        }
+    }
+}
 
 // Data Per Kelas untuk Chart Bar (Sudah vs Belum)
 $kelas_chart_data = [];
