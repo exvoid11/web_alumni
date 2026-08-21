@@ -2,12 +2,10 @@
 // ==============================================================================
 // KONFIGURASI DATABASE MULTI-DRIVER (SUPABASE POSTGRESQL & LOCAL XAMPP MYSQL)
 // ==============================================================================
-// Mendukung:
-// 1. Supabase PostgreSQL di Vercel / Cloud (via DATABASE_URL / SUPABASE_DB_URL / DB_HOST)
-// 2. MySQL Localhost XAMPP & Live cPanel / Hostinger secara otomatis tanpa ubah kode
+// Versi Teroptimasi Kecepatan Tinggi (Fast Cold-Start & Low Latency)
 // ==============================================================================
 
-// Helper untuk membaca environment variable dari berbagai sumber
+// Helper untuk membaca environment variable
 function getEnvVar($key, $default = null) {
     if (isset($_ENV[$key]) && $_ENV[$key] !== '') return $_ENV[$key];
     if (isset($_SERVER[$key]) && $_SERVER[$key] !== '') return $_SERVER[$key];
@@ -35,7 +33,6 @@ class PDOResultBridge {
     public function fetch_assoc() {
         if ($this->cursor < $this->num_rows) {
             $row = $this->rows[$this->cursor++];
-            // Pastikan format array asosiatif murni
             $assoc = [];
             foreach ($row as $k => $v) {
                 if (!is_int($k)) {
@@ -55,7 +52,7 @@ class PDOResultBridge {
         return null;
     }
 
-    public function fetch_array($resulttype = 1) { // 1 = MYSQLI_BOTH/ASSOC
+    public function fetch_array($resulttype = 1) {
         if ($this->cursor < $this->num_rows) {
             $row = $this->rows[$this->cursor++];
             return $row;
@@ -91,7 +88,6 @@ class PDOStatementBridge {
 
     private function translateSql(string $sql): string {
         if ($this->driver === 'pgsql') {
-            // Translate MySQL specific ON DUPLICATE KEY UPDATE for PostgreSQL
             if (stripos($sql, 'ON DUPLICATE KEY UPDATE') !== false) {
                 if (stripos($sql, 'universitas') !== false) {
                     $sql = preg_replace('/ON DUPLICATE KEY UPDATE.*$/i', 'ON CONFLICT (nama_univ) DO NOTHING', $sql);
@@ -178,10 +174,7 @@ class DatabaseBridge {
 
     private function translateSql(string $sql): string {
         if ($this->driver === 'pgsql') {
-            // CAST(... AS CHAR) -> CAST(... AS VARCHAR)
             $sql = preg_replace('/CAST\((.*?)\s+AS\s+CHAR\)/i', 'CAST($1 AS VARCHAR)', $sql);
-
-            // MySQL SHOW TABLES -> Postgres information_schema query
             if (trim(strtoupper($sql)) === 'SHOW TABLES') {
                 return "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name ASC";
             }
@@ -243,7 +236,7 @@ class DatabaseBridge {
 }
 
 // ------------------------------------------------------------------------------
-// 2. Deteksi Konfigurasi & Inisialisasi Koneksi
+// 2. Deteksi Konfigurasi & Inisialisasi Koneksi (Ultra-Fast)
 // ------------------------------------------------------------------------------
 $databaseUrl = getEnvVar('DATABASE_URL') ?: getEnvVar('SUPABASE_DB_URL') ?: getEnvVar('POSTGRES_URL') ?: getEnvVar('POSTGRES_PRISMA_URL');
 $dbDriver    = strtolower(getEnvVar('DB_DRIVER', ''));
@@ -255,7 +248,7 @@ $dbName      = getEnvVar('DB_NAME', '');
 
 $conn = null;
 
-// Skenario A: Koneksi via Cloud URL (Supabase / Postgres / MySQL Cloud)
+// Skenario A: Koneksi via Cloud URL (Supabase / Postgres)
 if (!empty($databaseUrl)) {
     $parsed = parse_url($databaseUrl);
     $scheme = strtolower($parsed['scheme'] ?? 'pgsql');
@@ -273,7 +266,8 @@ if (!empty($databaseUrl)) {
             $pdo = new PDO($dsn, $user, $pass, [
                 PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_TIMEOUT            => 10
+                PDO::ATTR_EMULATE_PREPARES   => true, // Lebih cepat untuk cloud latency
+                PDO::ATTR_TIMEOUT            => 5
             ]);
             $conn = new DatabaseBridge($pdo, 'pgsql');
         } catch (PDOException $e) {
@@ -292,22 +286,7 @@ if (!empty($databaseUrl)) {
         }
     }
 }
-// Skenario B: Koneksi via Param Individual (PostgreSQL / Cloud DB)
-elseif (!empty($dbHost) && ($dbDriver === 'pgsql' || $dbDriver === 'postgres' || strpos($dbHost, 'supabase') !== false)) {
-    $port = !empty($dbPort) ? $dbPort : '5432';
-    $dsn = "pgsql:host={$dbHost};port={$port};dbname={$dbName};sslmode=require";
-    try {
-        $pdo = new PDO($dsn, $dbUser, $dbPass, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_TIMEOUT => 10
-        ]);
-        $conn = new DatabaseBridge($pdo, 'pgsql');
-    } catch (PDOException $e) {
-        die("Koneksi Supabase PostgreSQL Gagal: " . $e->getMessage());
-    }
-}
-// Skenario C: Fallback Standar Localhost XAMPP (MySQLi)
+// Skenario B: Fallback Localhost XAMPP
 else {
     $host = !empty($dbHost) ? $dbHost : "localhost";
     $user = !empty($dbUser) ? $dbUser : "root";
@@ -317,7 +296,6 @@ else {
     if (extension_loaded('mysqli')) {
         $conn = @new mysqli($host, $user, $pass, $db);
         if ($conn->connect_error) {
-            // Fallback: Jika database belum ada di XAMPP lokal, buat otomatis
             $conn = @new mysqli($host, $user, $pass);
             if ($conn->connect_error) {
                 die("Koneksi ke MySQL Server Gagal: " . $conn->connect_error);
@@ -331,243 +309,140 @@ else {
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
         ]);
         $conn = new DatabaseBridge($pdo, 'mysql');
-    } else {
-        die("Ekstensi database PHP (mysqli / pdo_mysql / pdo_pgsql) tidak ditemukan.");
     }
 }
 
 // ------------------------------------------------------------------------------
-// 3. Auto Migration Engine (Kompatibel PostgreSQL Supabase & MySQL XAMPP)
+// 3. Migration Otomatis (Hanya Berjalan Saat Diperlukan / On-Demand)
 // ------------------------------------------------------------------------------
-$isPgDriver = ($conn instanceof DatabaseBridge && $conn->driver === 'pgsql');
+$shouldRunMigration = isset($_GET['migrate']) || (empty($databaseUrl) && empty($dbHost)); // Local XAMPP migration
 
-if ($isPgDriver) {
-    // === MIGRATION POSTGRESQL / SUPABASE ===
+if ($shouldRunMigration) {
+    $isPgDriver = ($conn instanceof DatabaseBridge && $conn->driver === 'pgsql');
 
-    // 1. Tabel siswa
-    $conn->query("CREATE TABLE IF NOT EXISTS siswa (
-        id SERIAL PRIMARY KEY,
-        nama VARCHAR(100) NOT NULL,
-        nisn VARCHAR(20) NULL UNIQUE,
-        kelas VARCHAR(30) NULL,
-        angkatan VARCHAR(10) NULL,
-        no_hp VARCHAR(20) NULL,
-        status_isi VARCHAR(10) DEFAULT 'Belum',
-        terakhir_followup TIMESTAMP NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )");
-
-    // 2. Tabel universitas
-    $conn->query("CREATE TABLE IF NOT EXISTS universitas (
-        id SERIAL PRIMARY KEY,
-        nama_univ VARCHAR(150) NOT NULL UNIQUE
-    )");
-
-    // 3. Tabel jurusan
-    $conn->query("CREATE TABLE IF NOT EXISTS jurusan (
-        id SERIAL PRIMARY KEY,
-        nama_jurusan VARCHAR(150) NOT NULL UNIQUE
-    )");
-
-    // 4. Tabel alumni_tracker
-    $conn->query("CREATE TABLE IF NOT EXISTS alumni_tracker (
-        id SERIAL PRIMARY KEY,
-        siswa_id INT NOT NULL REFERENCES siswa(id) ON DELETE CASCADE,
-        universitas_id INT NULL,
-        jurusan VARCHAR(100) NULL,
-        tahun_lulus VARCHAR(10) NOT NULL,
-        kategori VARCHAR(100) NOT NULL,
-        jenjang VARCHAR(20) NULL,
-        jalur_masuk VARCHAR(50) NULL,
-        tahun_masuk VARCHAR(10) NULL,
-        penerima_beasiswa VARCHAR(10) DEFAULT 'Tidak',
-        nama_beasiswa VARCHAR(100) NULL,
-        is_bekerja VARCHAR(10) DEFAULT 'Tidak',
-        nama_kantor VARCHAR(100) NULL,
-        bidang_pekerjaan VARCHAR(100) NULL,
-        negara VARCHAR(50) NULL,
-        kota VARCHAR(50) NULL,
-        kegiatan_harian TEXT NULL,
-        pendidikan_diikuti VARCHAR(100) NULL,
-        rencana_gapyear TEXT NULL,
-        nama_kampus_text VARCHAR(150) NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )");
-
-    // 5. Tabel setting_wa
-    $conn->query("CREATE TABLE IF NOT EXISTS setting_wa (
-        id SERIAL PRIMARY KEY,
-        api_token VARCHAR(255) NULL,
-        api_url VARCHAR(255) DEFAULT 'https://api.fonnte.com/send',
-        template_pesan TEXT NULL,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )");
-
-    $checkSetting = $conn->query("SELECT * FROM setting_wa WHERE id = 1");
-    if ($checkSetting && $checkSetting->num_rows == 0) {
-        $defaultTpl = $conn->real_escape_string("Halo {nama}, kami dari almamater mengingatkan untuk segera mengisi Form Pendataan Alumni melalui link berikut: {link_form}. Terima kasih!");
-        $conn->query("INSERT INTO setting_wa (id, api_token, api_url, template_pesan) VALUES (1, '', 'https://api.fonnte.com/send', '$defaultTpl')");
-    }
-
-    // 6. Tabel admin
-    $conn->query("CREATE TABLE IF NOT EXISTS admin (
-        id SERIAL PRIMARY KEY,
-        username VARCHAR(50) NOT NULL UNIQUE,
-        password VARCHAR(255) NOT NULL,
-        nama_lengkap VARCHAR(100) NULL,
-        role VARCHAR(20) DEFAULT 'admin',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )");
-
-    // 7. Tabel sessions (Serverless session persistence)
-    $conn->query("CREATE TABLE IF NOT EXISTS sessions (
-        id VARCHAR(128) NOT NULL PRIMARY KEY,
-        data TEXT NOT NULL,
-        last_access TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )");
-
-    // Seeder Akun Admin Default jika belum ada
-    $checkAnyAdmin = $conn->query("SELECT id FROM admin LIMIT 1");
-    if ($checkAnyAdmin && $checkAnyAdmin->num_rows === 0) {
-        $defaultPass = password_hash('admin123', PASSWORD_DEFAULT);
-        $conn->query("INSERT INTO admin (username, password, nama_lengkap, role) VALUES ('admin', '$defaultPass', 'Koordinator Utama', 'koordinator')");
-    }
-
-} else {
-    // === MIGRATION MYSQL / XAMPP ===
-
-    // Tabel siswa
-    $conn->query("CREATE TABLE IF NOT EXISTS siswa (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        nama VARCHAR(100) NOT NULL,
-        nisn VARCHAR(20) NULL UNIQUE,
-        kelas VARCHAR(30) NULL,
-        angkatan VARCHAR(10) NULL,
-        no_hp VARCHAR(20) NULL,
-        status_isi ENUM('Sudah', 'Belum') DEFAULT 'Belum',
-        terakhir_followup DATETIME NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )");
-
-    // Migration Tambahan Kolom jika tabel siswa sudah ada dari struktur lama
-    $checkKelasCol = $conn->query("SHOW COLUMNS FROM siswa LIKE 'kelas'");
-    if ($checkKelasCol && $checkKelasCol->num_rows == 0) {
-        @$conn->query("ALTER TABLE siswa ADD COLUMN kelas VARCHAR(30) NULL AFTER nisn");
-    }
-    $checkAngkatanCol = $conn->query("SHOW COLUMNS FROM siswa LIKE 'angkatan'");
-    if ($checkAngkatanCol && $checkAngkatanCol->num_rows == 0) {
-        @$conn->query("ALTER TABLE siswa ADD COLUMN angkatan VARCHAR(10) NULL AFTER kelas");
-    }
-    $checkFollowupCol = $conn->query("SHOW COLUMNS FROM siswa LIKE 'terakhir_followup'");
-    if ($checkFollowupCol && $checkFollowupCol->num_rows == 0) {
-        @$conn->query("ALTER TABLE siswa ADD COLUMN terakhir_followup DATETIME NULL AFTER status_isi");
-    }
-
-    // Auto-sync angkatan di tabel siswa dari alumni_tracker yang sudah ada
-    @$conn->query("UPDATE siswa s JOIN alumni_tracker a ON s.id = a.siswa_id SET s.angkatan = a.tahun_lulus WHERE (s.angkatan IS NULL OR s.angkatan = '') AND a.tahun_lulus IS NOT NULL");
-
-    // Tabel universitas
-    $conn->query("CREATE TABLE IF NOT EXISTS universitas (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        nama_univ VARCHAR(150) NOT NULL UNIQUE
-    )");
-
-    // Tabel jurusan
-    $conn->query("CREATE TABLE IF NOT EXISTS jurusan (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        nama_jurusan VARCHAR(150) NOT NULL UNIQUE
-    )");
-
-    // Tabel alumni_tracker
-    $conn->query("CREATE TABLE IF NOT EXISTS alumni_tracker (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        siswa_id INT NOT NULL,
-        universitas_id INT NULL,
-        jurusan VARCHAR(100) NULL,
-        tahun_lulus YEAR NOT NULL,
-        kategori VARCHAR(100) NOT NULL,
-        jenjang VARCHAR(20) NULL,
-        jalur_masuk VARCHAR(50) NULL,
-        tahun_masuk YEAR NULL,
-        penerima_beasiswa ENUM('Ya', 'Tidak') DEFAULT 'Tidak',
-        nama_beasiswa VARCHAR(100) NULL,
-        is_bekerja ENUM('Ya', 'Tidak') DEFAULT 'Tidak',
-        nama_kantor VARCHAR(100) NULL,
-        bidang_pekerjaan VARCHAR(100) NULL,
-        negara VARCHAR(50) NULL,
-        kota VARCHAR(50) NULL,
-        kegiatan_harian TEXT NULL,
-        pendidikan_diikuti VARCHAR(100) NULL,
-        rencana_gapyear TEXT NULL,
-        nama_kampus_text VARCHAR(150) NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (siswa_id) REFERENCES siswa(id) ON DELETE CASCADE
-    )");
-
-    // Migration Tambahan Kolom alumni_tracker jika belum lengkap
-    $columns_to_add = [
-        'jenjang'            => "VARCHAR(20) NULL",
-        'jalur_masuk'        => "VARCHAR(50) NULL",
-        'tahun_masuk'        => "YEAR NULL",
-        'penerima_beasiswa'  => "ENUM('Ya', 'Tidak') DEFAULT 'Tidak'",
-        'nama_beasiswa'      => "VARCHAR(100) NULL",
-        'is_bekerja'         => "ENUM('Ya', 'Tidak') DEFAULT 'Tidak'",
-        'nama_kantor'        => "VARCHAR(100) NULL",
-        'bidang_pekerjaan'   => "VARCHAR(100) NULL",
-        'negara'             => "VARCHAR(50) NULL",
-        'kota'               => "VARCHAR(50) NULL",
-        'kegiatan_harian'    => "TEXT NULL",
-        'pendidikan_diikuti' => "VARCHAR(100) NULL",
-        'rencana_gapyear'    => "TEXT NULL",
-        'nama_kampus_text'   => "VARCHAR(150) NULL"
-    ];
-
-    foreach ($columns_to_add as $col => $type) {
-        $checkCol = $conn->query("SHOW COLUMNS FROM alumni_tracker LIKE '$col'");
-        if ($checkCol && $checkCol->num_rows == 0) {
-            @$conn->query("ALTER TABLE alumni_tracker ADD COLUMN $col $type");
-        }
-    }
-
-    // Tabel setting_wa
-    $conn->query("CREATE TABLE IF NOT EXISTS setting_wa (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        api_token VARCHAR(255) NULL,
-        api_url VARCHAR(255) DEFAULT 'https://api.fonnte.com/send',
-        template_pesan TEXT NULL,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    )");
-
-    $checkSetting = $conn->query("SELECT * FROM setting_wa WHERE id = 1");
-    if ($checkSetting && $checkSetting->num_rows == 0) {
-        $defaultTpl = $conn->real_escape_string("Halo {nama}, kami dari almamater mengingatkan untuk segera mengisi Form Pendataan Alumni melalui link berikut: {link_form}. Terima kasih!");
-        $conn->query("INSERT INTO setting_wa (id, api_token, api_url, template_pesan) VALUES (1, '', 'https://api.fonnte.com/send', '$defaultTpl')");
-    }
-
-    // Tabel admin
-    $conn->query("CREATE TABLE IF NOT EXISTS admin (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        username VARCHAR(50) NOT NULL UNIQUE,
-        password VARCHAR(255) NOT NULL,
-        nama_lengkap VARCHAR(100) NULL,
-        role VARCHAR(20) DEFAULT 'admin',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )");
-
-    $checkRoleCol = $conn->query("SHOW COLUMNS FROM admin LIKE 'role'");
-    if ($checkRoleCol && $checkRoleCol->num_rows == 0) {
-        @$conn->query("ALTER TABLE admin ADD COLUMN role VARCHAR(20) DEFAULT 'admin'");
-    }
-    $checkNamaCol = $conn->query("SHOW COLUMNS FROM admin LIKE 'nama_lengkap'");
-    if ($checkNamaCol && $checkNamaCol->num_rows == 0) {
-        @$conn->query("ALTER TABLE admin ADD COLUMN nama_lengkap VARCHAR(100) NULL");
-    }
-
-    // Initial Seeder admin
-    $checkAnyAdmin = $conn->query("SELECT id FROM admin LIMIT 1");
-    if ($checkAnyAdmin && $checkAnyAdmin->num_rows === 0) {
-        $defaultPass = password_hash('admin123', PASSWORD_DEFAULT);
-        $conn->query("INSERT INTO admin (username, password, nama_lengkap, role) VALUES ('admin', '$defaultPass', 'Koordinator Utama', 'koordinator')");
+    if ($isPgDriver) {
+        $conn->query("CREATE TABLE IF NOT EXISTS siswa (
+            id SERIAL PRIMARY KEY,
+            nama VARCHAR(100) NOT NULL,
+            nisn VARCHAR(20) NULL UNIQUE,
+            kelas VARCHAR(30) NULL,
+            angkatan VARCHAR(10) NULL,
+            no_hp VARCHAR(20) NULL,
+            status_isi VARCHAR(10) DEFAULT 'Belum',
+            terakhir_followup TIMESTAMP NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS universitas (
+            id SERIAL PRIMARY KEY,
+            nama_univ VARCHAR(150) NOT NULL UNIQUE
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS jurusan (
+            id SERIAL PRIMARY KEY,
+            nama_jurusan VARCHAR(150) NOT NULL UNIQUE
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS alumni_tracker (
+            id SERIAL PRIMARY KEY,
+            siswa_id INT NOT NULL REFERENCES siswa(id) ON DELETE CASCADE,
+            universitas_id INT NULL,
+            jurusan VARCHAR(100) NULL,
+            tahun_lulus VARCHAR(10) NOT NULL,
+            kategori VARCHAR(100) NOT NULL,
+            jenjang VARCHAR(20) NULL,
+            jalur_masuk VARCHAR(50) NULL,
+            tahun_masuk VARCHAR(10) NULL,
+            penerima_beasiswa VARCHAR(10) DEFAULT 'Tidak',
+            nama_beasiswa VARCHAR(100) NULL,
+            is_bekerja VARCHAR(10) DEFAULT 'Tidak',
+            nama_kantor VARCHAR(100) NULL,
+            bidang_pekerjaan VARCHAR(100) NULL,
+            negara VARCHAR(50) NULL,
+            kota VARCHAR(50) NULL,
+            kegiatan_harian TEXT NULL,
+            pendidikan_diikuti VARCHAR(100) NULL,
+            rencana_gapyear TEXT NULL,
+            nama_kampus_text VARCHAR(150) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS setting_wa (
+            id SERIAL PRIMARY KEY,
+            api_token VARCHAR(255) NULL,
+            api_url VARCHAR(255) DEFAULT 'https://api.fonnte.com/send',
+            template_pesan TEXT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS admin (
+            id SERIAL PRIMARY KEY,
+            username VARCHAR(50) NOT NULL UNIQUE,
+            password VARCHAR(255) NOT NULL,
+            nama_lengkap VARCHAR(100) NULL,
+            role VARCHAR(20) DEFAULT 'admin',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS sessions (
+            id VARCHAR(128) NOT NULL PRIMARY KEY,
+            data TEXT NOT NULL,
+            last_access TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+    } else {
+        // Local MySQL XAMPP Migration
+        $conn->query("CREATE TABLE IF NOT EXISTS siswa (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            nama VARCHAR(100) NOT NULL,
+            nisn VARCHAR(20) NULL UNIQUE,
+            kelas VARCHAR(30) NULL,
+            angkatan VARCHAR(10) NULL,
+            no_hp VARCHAR(20) NULL,
+            status_isi ENUM('Sudah', 'Belum') DEFAULT 'Belum',
+            terakhir_followup DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS universitas (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            nama_univ VARCHAR(150) NOT NULL UNIQUE
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS jurusan (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            nama_jurusan VARCHAR(150) NOT NULL UNIQUE
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS alumni_tracker (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            siswa_id INT NOT NULL,
+            universitas_id INT NULL,
+            jurusan VARCHAR(100) NULL,
+            tahun_lulus YEAR NOT NULL,
+            kategori VARCHAR(100) NOT NULL,
+            jenjang VARCHAR(20) NULL,
+            jalur_masuk VARCHAR(50) NULL,
+            tahun_masuk YEAR NULL,
+            penerima_beasiswa ENUM('Ya', 'Tidak') DEFAULT 'Tidak',
+            nama_beasiswa VARCHAR(100) NULL,
+            is_bekerja ENUM('Ya', 'Tidak') DEFAULT 'Tidak',
+            nama_kantor VARCHAR(100) NULL,
+            bidang_pekerjaan VARCHAR(100) NULL,
+            negara VARCHAR(50) NULL,
+            kota VARCHAR(50) NULL,
+            kegiatan_harian TEXT NULL,
+            pendidikan_diikuti VARCHAR(100) NULL,
+            rencana_gapyear TEXT NULL,
+            nama_kampus_text VARCHAR(150) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (siswa_id) REFERENCES siswa(id) ON DELETE CASCADE
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS setting_wa (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            api_token VARCHAR(255) NULL,
+            api_url VARCHAR(255) DEFAULT 'https://api.fonnte.com/send',
+            template_pesan TEXT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS admin (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            username VARCHAR(50) NOT NULL UNIQUE,
+            password VARCHAR(255) NOT NULL,
+            nama_lengkap VARCHAR(100) NULL,
+            role VARCHAR(20) DEFAULT 'admin',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
     }
 }
 ?>
